@@ -40,17 +40,9 @@ export const MODEL_REGISTRY: Record<string, ModelConfig> = {
     maxTokens: 8192,
   },
   VISION_PRIMARY: {
-    id: 'meta-llama/llama-4-scout-17b-16e-instruct',
-    name: 'Llama 4 Scout 17B Vision',
+    id: 'qwen/qwen3.8-27b',
+    name: 'Qwen 3.8 27B Vision',
     description: 'Primary multimodal vision model for image solving',
-    supportsVision: true,
-    supportsStreaming: false,
-    maxTokens: 8192,
-  },
-  VISION_FALLBACK: {
-    id: 'meta-llama/llama-4-maverick-17b-128e-instruct',
-    name: 'Llama 4 Maverick 17B Vision',
-    description: 'Fallback multimodal vision model for image solving',
     supportsVision: true,
     supportsStreaming: false,
     maxTokens: 8192,
@@ -67,7 +59,6 @@ export const TEXT_MODEL_CHAIN: ModelConfig[] = [
 /** Ordered list of vision models to attempt, primary first */
 export const VISION_MODEL_CHAIN: ModelConfig[] = [
   MODEL_REGISTRY.VISION_PRIMARY,
-  MODEL_REGISTRY.VISION_FALLBACK,
 ];
 
 /** API endpoint */
