@@ -97,6 +97,17 @@ export function classifyError(err: unknown, statusCode?: number): MathVerseError
     };
   }
 
+  // Missing API key
+  if (err instanceof Error && err.message.toLowerCase().includes('missing api key')) {
+    return {
+      code: 'INVALID_API_KEY',
+      userMessage: 'Groq API key is missing. Please configure VITE_GROQ_API_KEY in your environment.',
+      developerMessage: err.message,
+      retryable: false,
+      shouldFallback: false,
+    };
+  }
+
   // HTTP status code mapping
   if (statusCode && ERROR_MAP[statusCode]) {
     const mapped = ERROR_MAP[statusCode];
