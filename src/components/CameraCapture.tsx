@@ -14,29 +14,68 @@ export default function CameraCapture({ onCapture, onClose }: CameraCaptureProps
   const [capturedFile, setCapturedFile] = useState<File | null>(null);
   const [permError, setPermError] = useState('');
   const [starting, setStarting] = useState(true);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
 
-  // Start camera on mount
+  // Start camera on mount or when facingMode changes
   useEffect(() => {
     let activeStream: MediaStream | null = null;
-    navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: 'environment' } })
-      .then((mediaStream) => {
-        activeStream = mediaStream;
-        setStream(mediaStream);
-        setStarting(false);
-        if (videoRef.current) {
-          videoRef.current.srcObject = mediaStream;
+    let cancelled = false;
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setPermError('Camera API is not supported in this browser or requires HTTPS.');
+      setStarting(false);
+      return;
+    }
+
+    setStarting(true);
+    setPermError('');
+
+    const startCamera = async () => {
+      try {
+        activeStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: facingMode } },
+        });
+      } catch (err: unknown) {
+        // Fallback to any available camera if facingMode constraint fails (e.g. desktop webcam)
+        if (err instanceof DOMException && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError')) {
+          activeStream = await navigator.mediaDevices.getUserMedia({ video: true });
+        } else {
+          throw err;
         }
-      })
-      .catch(() => {
-        setPermError('Camera access denied. Please allow camera permission in your browser settings.');
-        setStarting(false);
-      });
+      }
+
+      if (cancelled) {
+        activeStream?.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      setStream(activeStream);
+      setStarting(false);
+      if (videoRef.current) {
+        videoRef.current.srcObject = activeStream;
+      }
+    };
+
+    startCamera().catch((err: unknown) => {
+      if (cancelled) return;
+      const msg =
+        err instanceof DOMException && err.name === 'NotAllowedError'
+          ? 'Camera access denied. Please allow camera permission in your browser settings.'
+          : 'Unable to access camera. Please check your device and browser permissions.';
+      setPermError(msg);
+      setStarting(false);
+    });
 
     return () => {
+      cancelled = true;
       if (activeStream) activeStream.getTracks().forEach((t) => t.stop());
     };
-  }, []);
+  }, [facingMode]);
+
+  const toggleCamera = () => {
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'));
+  };
 
   // Stop stream when modal closes
   const handleClose = useCallback(() => {
@@ -92,13 +131,26 @@ export default function CameraCapture({ onCapture, onClose }: CameraCaptureProps
             <Camera className="w-4 h-4 text-cyan-400" />
             <span className="text-sm font-mono uppercase tracking-wider text-cyan-300">Camera Capture</span>
           </div>
-          <button
-            type="button"
-            onClick={handleClose}
-            className="text-slate-400 hover:text-red-400 transition-colors p-1.5 rounded-lg hover:bg-white/5"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            {!capturedUrl && !permError && (
+              <button
+                type="button"
+                onClick={toggleCamera}
+                title={`Switch to ${facingMode === 'environment' ? 'front' : 'back'} camera`}
+                className="text-slate-400 hover:text-cyan-300 transition-colors p-1.5 rounded-lg hover:bg-white/5 flex items-center gap-1.5 text-xs font-mono"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{facingMode === 'environment' ? 'Back' : 'Front'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleClose}
+              className="text-slate-400 hover:text-red-400 transition-colors p-1.5 rounded-lg hover:bg-white/5"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Camera Body */}
