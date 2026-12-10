@@ -29,7 +29,7 @@ async function startServer() {
     try {
       const apiKey = getGroqApiKey();
       const { problem, level, imageBase64, imageMime, learningMode } = req.body;
-      
+
       let systemPrompt = `You are Professor MathVerse, a patient, encouraging, and expert engineering mathematics professor teaching like an experienced instructor solving problems on a classroom blackboard.
 
 Your core mission is to TEACH the solution while solving it, not merely display derivations or final answers. Assume the student may not know the intermediate mathematical reasoning. You must present every solution step by step, line by line, in simple beginner-friendly English, with detailed mathematical procedure and concise explanations.
@@ -276,7 +276,7 @@ Never dump formulas at the beginning. Introduce each formula only when it become
 
       const data = await response.json();
       const textOutput = data.choices?.[0]?.message?.content || "{}";
-      
+
       let parsed = JSON.parse(textOutput.trim());
       let questions = Array.isArray(parsed) ? parsed : (parsed.questions || []);
 
@@ -376,25 +376,25 @@ Never dump formulas at the beginning. Introduce each formula only when it become
     });
   }
 
-const startListening = (port: number) => {
-  const server = app.listen(port, "0.0.0.0");
-  server.on('error', (err: NodeJS.ErrnoException) => {
-    if (err.code === 'EADDRINUSE') {
-      const newPort = port + 1;
-      console.warn(`Port ${port} in use, trying ${newPort}`);
-      startListening(newPort);
-    } else {
-      console.error('Server error:', err);
-    }
-  });
-  server.on('listening', () => {
-    console.log("\n  🚀 \x1b[36m\x1b[1mMathVerse Server is active!\x1b[0m");
-    console.log(`  ➜  \x1b[1mURL:\x1b[0m      \x1b[35mhttp://localhost:${port}/\x1b[0m`);
-    console.log(`  ➜  \x1b[1mNetwork:\x1b[0m  \x1b[35mhttp://127.0.0.1:${port}/\x1b[0m`);
-    console.log(`  ➜  \x1b[1mAPI Health:\x1b[0m \x1b[32mhttp://localhost:${port}/api/health\x1b[0m\n`);
-  });
-};
-startListening(PORT);
+  const startListening = (port: number) => {
+    const server = app.listen(port, "0.0.0.0");
+    server.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EADDRINUSE') {
+        const newPort = port + 1;
+        console.warn(`Port ${port} in use, trying ${newPort}`);
+        startListening(newPort);
+      } else {
+        console.error('Server error:', err);
+      }
+    });
+    server.on('listening', () => {
+      console.log("\n  🚀 \x1b[36m\x1b[1mMathVerse Server is active!\x1b[0m");
+      console.log(`  ➜  \x1b[1mURL:\x1b[0m      \x1b[35mhttp://localhost:${port}/\x1b[0m`);
+      console.log(`  ➜  \x1b[1mNetwork:\x1b[0m  \x1b[35mhttp://127.0.0.1:${port}/\x1b[0m`);
+      console.log(`  ➜  \x1b[1mAPI Health:\x1b[0m \x1b[32mhttp://localhost:${port}/api/health\x1b[0m\n`);
+    });
+  };
+  startListening(PORT);
 }
 
 startServer().catch(console.error);
