@@ -79,6 +79,7 @@ export async function solveImageProblem(options: ImageSolveOptions): Promise<Ima
         () =>
           groqProvider.complete({
             modelId: model.id,
+            maxTokens: model.maxTokens,
             messages: [
               { role: 'system', content: system },
               {

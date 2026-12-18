@@ -15,6 +15,7 @@ import {
   convertTextMatricesToLatex,
   normalizeMathDelimiters,
   wrapRawLatexCommands,
+  readTable,
 } from '../components/MathRenderer';
 
 export interface GeneratePdfOptions {
@@ -128,7 +129,7 @@ function renderInlineContent(text: string, container: HTMLElement): void {
  * Represents an indivisible logical block of mathematical solution content.
  */
 interface RenderBlock {
-  type: 'display-math' | 'text' | 'bullet' | 'subheading' | 'callout';
+  type: 'display-math' | 'text' | 'bullet' | 'subheading' | 'callout' | 'table';
   content: string;
   calloutType?: 'formula' | 'note' | 'tip' | 'shortcut' | 'mistake';
   /** True when this block is the continuation of a block split across a page break. */
@@ -220,6 +221,15 @@ function parseBodyIntoBlocks(body: string): RenderBlock[] {
       }
     } else if (inDisplayMath) {
       mathBuffer.push(line);
+    } else if (readTable(lines, i)) {
+      // Markdown table: kept as one atomic block (raw rows, parsed when drawn)
+      flushText();
+      const table = readTable(lines, i)!;
+      blocks.push({ type: 'table', content: lines.slice(i, table.end + 1).join('\n') });
+      i = table.end;
+    } else if (/^#{3,6}\s+/.test(trimmed)) {
+      flushText();
+      blocks.push({ type: 'subheading', content: trimmed.replace(/^#{3,6}\s+/, '').trim() });
     } else {
       if (!trimmed) {
         flushText();
@@ -266,6 +276,43 @@ function createBlockElement(block: RenderBlock): HTMLElement {
       mathDiv.textContent = `$$${block.content}$$`;
     }
     return mathDiv;
+  }
+
+  if (block.type === 'table') {
+    const tableLines = block.content.split('\n');
+    const parsed = readTable(tableLines, 0);
+    const wrap = document.createElement('div');
+    wrap.style.margin = '6px 0';
+    wrap.style.display = 'flex';
+    wrap.style.justifyContent = 'center';
+    const table = document.createElement('table');
+    table.style.borderCollapse = 'collapse';
+    table.style.fontSize = '9.5pt';
+    table.style.color = '#0f172a';
+    const addRow = (cells: string[], isHeader: boolean) => {
+      const tr = document.createElement('tr');
+      for (const cell of cells) {
+        const td = document.createElement(isHeader ? 'th' : 'td');
+        td.style.border = '1px solid #cbd5e1';
+        td.style.padding = '4px 12px';
+        td.style.textAlign = 'center';
+        td.style.whiteSpace = 'nowrap';
+        if (isHeader) {
+          td.style.background = '#ecfeff';
+          td.style.color = '#0e7490';
+          td.style.fontWeight = '700';
+        }
+        renderInlineContent(cell, td);
+        tr.appendChild(td);
+      }
+      table.appendChild(tr);
+    };
+    if (parsed) {
+      if (parsed.header) addRow(parsed.header, true);
+      parsed.rows.forEach((r) => addRow(r, false));
+    }
+    wrap.appendChild(table);
+    return wrap;
   }
 
   if (block.type === 'bullet') {
@@ -434,7 +481,7 @@ function splitTextOutsideMath(text: string): [string, string] | null {
  * dropping or altering any content. Display math is never split (it is an atomic unit).
  */
 function splitBlock(block: RenderBlock): RenderBlock[] | null {
-  if (block.type === 'display-math' || block.type === 'subheading') return null;
+  if (block.type === 'display-math' || block.type === 'subheading' || block.type === 'table') return null;
 
   if (block.type === 'bullet') {
     const rows = block.content.split('\n').filter((l) => l.trim());
@@ -466,7 +513,7 @@ function splitBlock(block: RenderBlock): RenderBlock[] | null {
  * line breaks that are not inside inline math ($...$), bold (**...**) or code (`...`).
  */
 function safeBreakOffsets(block: RenderBlock): number[] {
-  if (block.type === 'display-math' || block.type === 'subheading') return [];
+  if (block.type === 'display-math' || block.type === 'subheading' || block.type === 'table') return [];
   const text = block.content;
   const offsets: number[] = [];
   let inMath = false;
@@ -647,17 +694,18 @@ interface ParsedSection {
 
 function parseSolutionSections(solutionMarkdown: string): ParsedSection[] {
   const sections: ParsedSection[] = [];
-  const rawParts = solutionMarkdown.split(/\n(?=##\s+)/);
+  // Split on '# ' (per-question headers) and '## ' (section headers)
+  const rawParts = solutionMarkdown.split(/\n(?=#{1,2}\s+)/);
 
   for (const part of rawParts) {
     const trimmed = part.trim();
     if (!trimmed) continue;
 
-    if (trimmed.startsWith('## ')) {
+    if (/^#{1,2}\s+/.test(trimmed)) {
       const firstLineEnd = trimmed.indexOf('\n');
       const headerLine = firstLineEnd !== -1 ? trimmed.slice(0, firstLineEnd) : trimmed;
       const body = firstLineEnd !== -1 ? trimmed.slice(firstLineEnd + 1).trim() : '';
-      const title = headerLine.replace(/^##\s+/, '').trim();
+      const title = headerLine.replace(/^#{1,2}\s+/, '').trim();
       const isFinalAnswer = title.toLowerCase().includes('final answer');
 
       sections.push({ title, body, isFinalAnswer });

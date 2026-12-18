@@ -119,7 +119,26 @@ LATEX RENDERING & SYMBOL RULES (STRICT)
 - NEVER LEAK BARE LATEX COMMANDS: Never output bare backslash commands like \\sin, \\cos, \\lambda, \\frac, or \\mathcal in plain text without $...$ or $$...$$ delimiters.
 - NEVER output raw unformatted text for math.
 - NEVER output HTML tags, MathML, or pre-rendered KaTeX.
-- Explanations must be clean, natural, simple English outside $$ blocks.`;
+- Explanations must be clean, natural, simple English outside $$ blocks.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TABLES (TRUTH TABLES, VALUE TABLES)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━
+- Write every table as a standard markdown table: a header row, then a separator row, then ONE data row per line.
+  Example truth table:
+  | $p$ | $q$ | $p \\to q$ | $\\neg q$ | $\\neg p$ | $\\neg q \\to \\neg p$ |
+  |:---:|:---:|:---:|:---:|:---:|:---:|
+  | T | T | T | F | F | T |
+  | T | F | F | T | F | F |
+- Put each logical/math symbol in a header cell inside its own $...$. Use T and F for truth values.
+- Never put a table inside $$...$$, never use \\begin{array} or \\begin{tabular} for tables, never indent table rows.
+- Leave a blank line before and after the table, and explain column by column how each column was computed (e.g. how row 2 of $p \\to q$ becomes F).
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━
+THEORY / DEFINITION / PROOF QUESTIONS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━
+- If a question asks to define, explain, state, or prove, give a clear definition, the reasoning or proof line by line, and at least one worked example. Do not answer in one line.
+- For "converse, inverse, contrapositive"-type questions, write each one as a formula AND as an English sentence, and explain which ones are logically equivalent and why (using a truth table if helpful).`;
 
 // ── Learning Mode Suffix ────────────────────────────────────────────────────
 
@@ -171,15 +190,16 @@ export function buildImageSolvePrompts(
   learningMode?: string,
   additionalText?: string
 ): SolveMathPrompts {
-  const imageInstruction = additionalText?.trim()
-    ? `The student has also written: "${additionalText.trim()}". Extract the math problem from the image, combine with the student's note if relevant, and solve step by step.`
-    : `Extract the exact math problem shown in the image and solve it step by step.`;
+  const studentNote = additionalText?.trim()
+    ? `\nThe student has also written: "${additionalText.trim()}". Follow this instruction while answering.`
+    : '';
 
   return {
     system: PROFESSOR_SYSTEM_BASE + learningModeSuffix(learningMode),
-    user: `${imageInstruction}
+    user: `Read the image carefully and find EVERY question in it (question papers often list several numbered questions; ignore table columns such as Marks, CO, RBT).${studentNote}
 Student Level: ${level}.
-MANDATORY: Structure your response with:
+
+If the image has ONE question, structure your response with:
 ## Understanding the Question
 ## Given
 ## Find
@@ -187,7 +207,15 @@ MANDATORY: Structure your response with:
 (followed by dynamic sequential steps as needed)
 ## Final Answer
 
-Never dump formulas at the beginning. Introduce each formula only when it becomes necessary in that specific step. Show every calculation line by line without skipping.`,
+If the image has SEVERAL questions, answer ALL of them, one by one, in the order they appear. Do not skip any question and do not stop early. For each question:
+# Question N: [the question text, copied exactly from the image]
+## Understanding the Question
+## Step 1 — [Title]
+(as many steps as needed)
+## Final Answer
+Then a line containing only --- before the next question.
+
+Never dump formulas at the beginning. Introduce each formula only when it becomes necessary in that specific step. Show every calculation and every truth table row clearly. Keep each answer complete and properly explained, but concise enough that every question in the image is answered.`,
   };
 }
 

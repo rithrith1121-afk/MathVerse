@@ -299,6 +299,241 @@ function renderFormattedText(text: string): React.ReactNode[] {
   });
 }
 
+// ─── Markdown Table Helpers (shared with the PDF exporter) ────────────────────
+/** Split a markdown table row into cells, ignoring pipes inside $...$ math and escaped \|. */
+export function splitTableRow(line: string): string[] {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+  const cells: string[] = [];
+  let cur = '';
+  let inMath = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (!inMath && c === '\\' && s[i + 1] === '|') { cur += '|'; i++; continue; }
+    if (c === '$') inMath = !inMath;
+    if (c === '|' && !inMath) { cells.push(cur.trim()); cur = ''; continue; }
+    cur += c;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+/** True for a markdown table separator row such as |:---:|---|. */
+export function isTableSeparator(line: string): boolean {
+  return /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(line.trim());
+}
+
+/** True for a line that looks like a markdown table row (starts with | and has 2+ cells). */
+export function isTableRow(line: string): boolean {
+  const t = line.trim();
+  return t.startsWith('|') && t.length > 2 && splitTableRow(t).length >= 2;
+}
+
+/**
+ * Collect a markdown table starting at `start`. Returns null if the lines there are not a table.
+ * A table is a row followed by a separator row, or 2+ consecutive rows without one.
+ */
+export function readTable(
+  lines: string[],
+  start: number
+): { header: string[] | null; rows: string[][]; end: number } | null {
+  if (!isTableRow(lines[start])) return null;
+  const hasHeader = start + 1 < lines.length && isTableSeparator(lines[start + 1]);
+  let i = hasHeader ? start + 2 : start;
+  const rows: string[][] = [];
+  while (i < lines.length && (isTableRow(lines[i]) || isTableSeparator(lines[i]))) {
+    if (!isTableSeparator(lines[i])) rows.push(splitTableRow(lines[i]));
+    i++;
+  }
+  if (!hasHeader && rows.length < 2) return null;
+  return { header: hasHeader ? splitTableRow(lines[start]) : null, rows, end: i - 1 };
+}
+
+// ─── Inline content (inline math + bold/italic/code) ─────────────────────────
+function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  text.split(/(\$[^$\n]+\$)/g).forEach((part, i) => {
+    if (!part) return;
+    if (part.length > 1 && part.startsWith('$') && part.endsWith('$')) {
+      out.push(
+        <span key={`${keyPrefix}-m${i}`} className="math-inline-container">
+          <SingleMathBlock math={part.slice(1, -1).trim()} displayMode={false} />
+        </span>
+      );
+    } else {
+      out.push(<React.Fragment key={`${keyPrefix}-t${i}`}>{renderFormattedText(part)}</React.Fragment>);
+    }
+  });
+  return out;
+}
+
+const TRUE_CELL = /^(T|True)$/;
+const FALSE_CELL = /^(F|False)$/;
+
+function cellTone(cell: string): string {
+  if (TRUE_CELL.test(cell)) return 'text-emerald-300 font-semibold';
+  if (FALSE_CELL.test(cell)) return 'text-rose-300 font-semibold';
+  return 'text-slate-200';
+}
+
+function renderTable(header: string[] | null, rows: string[][], key: string): React.ReactNode {
+  const colCount = Math.max(header?.length ?? 0, ...rows.map((r) => r.length));
+  const pad = (r: string[]) => [...r, ...Array(Math.max(0, colCount - r.length)).fill('')];
+  return (
+    <div key={key} className="my-4 overflow-x-auto rounded-xl border border-slate-700/60 bg-slate-950/40">
+      <table className="min-w-full border-collapse text-sm">
+        {header && (
+          <thead>
+            <tr>
+              {pad(header).map((h, ci) => (
+                <th
+                  key={ci}
+                  className="px-4 py-2.5 text-center font-semibold text-cyan-300 bg-cyan-950/40 border-b border-slate-700/60 border-r last:border-r-0 whitespace-nowrap"
+                >
+                  {renderInline(h, `${key}-h${ci}`)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+        )}
+        <tbody>
+          {rows.map((r, ri) => (
+            <tr key={ri} className="odd:bg-white/[0.02] hover:bg-cyan-500/5 transition-colors">
+              {pad(r).map((c, ci) => (
+                <td
+                  key={ci}
+                  className={`px-4 py-2 text-center border-t border-slate-800 border-r last:border-r-0 whitespace-nowrap ${cellTone(c)}`}
+                >
+                  {renderInline(c, `${key}-${ri}-${ci}`)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const HEADING_STYLES: Record<number, string> = {
+  1: 'text-lg font-extrabold text-white mt-8 mb-3 pb-2 border-b border-cyan-500/30',
+  2: 'text-base font-bold text-purple-300 mt-6 mb-2 pb-1 border-b border-white/5',
+  3: 'text-[0.95rem] font-bold text-cyan-300 mt-5 mb-1.5',
+};
+
+/**
+ * Render a plain-text (non display-math) segment, turning markdown block syntax
+ * (headings, lists, tables, rules, code fences) into elements. Plain lines keep the
+ * original span + <br> layout so short inline uses render exactly as before.
+ */
+function renderTextSegment(
+  segment: string,
+  key: string
+): { nodes: React.ReactNode[]; hasBlock: boolean } {
+  const nodes: React.ReactNode[] = [];
+  const lines = applyTextFormattingRules(segment).split('\n');
+  let hasBlock = false;
+  let prevWasBlock = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    const k = `${key}-${i}`;
+
+    // Code fence
+    if (trimmed.startsWith('```')) {
+      const buf: string[] = [];
+      let j = i + 1;
+      while (j < lines.length && !lines[j].trim().startsWith('```')) buf.push(lines[j++]);
+      nodes.push(
+        <pre key={k} className="my-3 overflow-x-auto rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-xs text-teal-300">
+          {buf.join('\n')}
+        </pre>
+      );
+      i = j;
+      hasBlock = prevWasBlock = true;
+      continue;
+    }
+
+    // Table
+    const table = readTable(lines, i);
+    if (table) {
+      nodes.push(renderTable(table.header, table.rows, k));
+      i = table.end;
+      hasBlock = prevWasBlock = true;
+      continue;
+    }
+
+    // Heading
+    const heading = /^(#{1,6})\s+(.*)$/.exec(trimmed);
+    if (heading) {
+      const level = Math.min(heading[1].length, 3);
+      const Tag = (`h${level + 1}`) as 'h2' | 'h3' | 'h4';
+      nodes.push(
+        <Tag key={k} className={`font-sans ${HEADING_STYLES[level]}`}>
+          {renderInline(heading[2].replace(/#+$/, '').trim(), k)}
+        </Tag>
+      );
+      hasBlock = prevWasBlock = true;
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^([-*_─━])\1{2,}$/.test(trimmed.replace(/\s/g, ''))) {
+      nodes.push(<hr key={k} className="my-4 border-slate-800" />);
+      hasBlock = prevWasBlock = true;
+      continue;
+    }
+
+    // Lists (consecutive items grouped)
+    const listMatch = /^\s*(?:([-*+•])|(\d+)[.)])\s+/.exec(line);
+    if (listMatch) {
+      const ordered = !listMatch[1];
+      const items: string[] = [];
+      let j = i;
+      while (j < lines.length) {
+        const m = /^\s*(?:([-*+•])|(\d+)[.)])\s+(.*)$/.exec(lines[j]);
+        if (!m || !m[1] !== ordered) break;
+        items.push(m[3]);
+        j++;
+      }
+      const ListTag = ordered ? 'ol' : 'ul';
+      nodes.push(
+        <ListTag
+          key={k}
+          className={`my-2 ml-6 space-y-1 font-sans ${ordered ? 'list-decimal' : 'list-disc'} marker:text-cyan-400`}
+          start={ordered ? Number(listMatch[2]) || 1 : undefined}
+        >
+          {items.map((it, ii) => (
+            <li key={ii} className="pl-1 leading-relaxed">{renderInline(it, `${k}-${ii}`)}</li>
+          ))}
+        </ListTag>
+      );
+      i = j - 1;
+      hasBlock = prevWasBlock = true;
+      continue;
+    }
+
+    // Plain line: keep the original span + <br> behaviour
+    if (prevWasBlock) {
+      if (!trimmed) continue; // swallow blank lines right after a block; blocks carry their own margin
+    } else if (i > 0) {
+      nodes.push(<br key={`br-${k}`} />);
+    }
+    prevWasBlock = false;
+    if (line) {
+      nodes.push(
+        <span key={`t-${k}`} className="whitespace-pre-wrap font-sans font-normal">
+          {renderInline(line, k)}
+        </span>
+      );
+    }
+  }
+
+  return { nodes, hasBlock };
+}
+
 // ─── MathRenderer Props ────────────────────────────────────────────────────────
 interface MathRendererProps {
   /** Raw AI text that may contain $...$ inline or $$...$$ display math */
@@ -335,9 +570,8 @@ export const MathRenderer = memo<MathRendererProps>(({ text, displayMode = false
     let processed = convertTextMatricesToLatex(cleaned);
     processed = wrapRawLatexCommands(processed);
 
-    // 5. Split on math delimiters ($$...$$ or $...$)
-    const splitRegex = /(\$\$[\s\S]*?\$\$|\$[^$\n]+\$)/g;
-    const parts = processed.split(splitRegex);
+    // 5. Split on display math ($$...$$); text segments get markdown + inline math handling
+    const parts = processed.split(/(\$\$[\s\S]*?\$\$)/g);
 
     const rendered: React.ReactNode[] = [];
     let hasBlock = false;
@@ -345,7 +579,7 @@ export const MathRenderer = memo<MathRendererProps>(({ text, displayMode = false
     parts.forEach((part, index) => {
       if (!part) return;
 
-      if (part.startsWith('$$') && part.endsWith('$$')) {
+      if (part.length > 3 && part.startsWith('$$') && part.endsWith('$$')) {
         hasBlock = true;
         const math = part.slice(2, -2).trim();
         rendered.push(
@@ -353,29 +587,10 @@ export const MathRenderer = memo<MathRendererProps>(({ text, displayMode = false
             <SingleMathBlock math={math} displayMode={true} />
           </div>
         );
-      } else if (part.startsWith('$') && part.endsWith('$')) {
-        const math = part.slice(1, -1).trim();
-        rendered.push(
-          <span key={index} className="math-inline-container">
-            <SingleMathBlock math={math} displayMode={false} />
-          </span>
-        );
       } else {
-        // Apply text formatting rules to plain text
-        const formattedText = applyTextFormattingRules(part);
-        
-        // Split on newlines to preserve paragraph spacing
-        const lines = formattedText.split('\n');
-        lines.forEach((line, li) => {
-          if (li > 0) rendered.push(<br key={`br-${index}-${li}`} />);
-          if (line) {
-            rendered.push(
-              <span key={`t-${index}-${li}`} className="whitespace-pre-wrap font-sans font-normal">
-                {renderFormattedText(line)}
-              </span>
-            );
-          }
-        });
+        const seg = renderTextSegment(part, `s${index}`);
+        if (seg.hasBlock) hasBlock = true;
+        rendered.push(...seg.nodes);
       }
     });
 
