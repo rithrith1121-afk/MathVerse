@@ -227,6 +227,9 @@ function parseBodyIntoBlocks(body: string): RenderBlock[] {
       const table = readTable(lines, i)!;
       blocks.push({ type: 'table', content: lines.slice(i, table.end + 1).join('\n') });
       i = table.end;
+    } else if (/^([-*_─━])\1{2,}$/.test(trimmed.replace(/\s/g, ''))) {
+      // Horizontal rule between questions/sections: a separator, not content
+      flushText();
     } else if (/^#{3,6}\s+/.test(trimmed)) {
       flushText();
       blocks.push({ type: 'subheading', content: trimmed.replace(/^#{3,6}\s+/, '').trim() });
@@ -975,15 +978,27 @@ export async function downloadAnswerKeyPdf({
 
     const buildSectionHeader = (title: string): HTMLElement => {
       const headerEl = document.createElement('div');
-      headerEl.style.fontSize = '10.5pt';
+      const isQuestion = /^Question\s+\d+/i.test(title);
       headerEl.style.fontWeight = '700';
       headerEl.style.color = '#0f172a';
-      headerEl.style.borderLeft = '3px solid #0891b2';
-      headerEl.style.paddingLeft = '6px';
-      headerEl.style.margin = '0 0 4px 0';
-      headerEl.style.lineHeight = '1.3';
-      headerEl.style.textTransform = 'capitalize';
-      headerEl.textContent = title;
+      headerEl.style.lineHeight = '1.35';
+      if (isQuestion) {
+        // Per-question banner: clearly separates one question's answer from the next
+        headerEl.style.fontSize = '11.5pt';
+        headerEl.style.background = '#ecfeff';
+        headerEl.style.border = '1px solid #a5f3fc';
+        headerEl.style.borderLeft = '4px solid #0891b2';
+        headerEl.style.borderRadius = '0 6px 6px 0';
+        headerEl.style.padding = '6px 10px';
+        headerEl.style.margin = '6px 0 6px 0';
+      } else {
+        headerEl.style.fontSize = '10.5pt';
+        headerEl.style.borderLeft = '3px solid #0891b2';
+        headerEl.style.paddingLeft = '6px';
+        headerEl.style.margin = '0 0 4px 0';
+      }
+      // Titles can contain inline math (e.g. "Prove that $P \\to Q$"): render it with KaTeX
+      renderInlineContent(title, headerEl);
       return headerEl;
     };
 

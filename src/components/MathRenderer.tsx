@@ -37,8 +37,12 @@ export function cleanResponseText(text: string): string {
 
   // Remove MathML
   cleaned = cleaned.replace(/<math[^>]*>[\s\S]*?<\/math>/gi, '');
-  // Strip remaining HTML tags
-  cleaned = cleaned.replace(/<[^>]+>/g, '');
+  // Strip remaining HTML tags — only real tag names, so inequalities such as
+  // "x < 6 and x^2 > 16" are never mistaken for a tag and deleted.
+  cleaned = cleaned.replace(
+    /<\/?(?:div|span|p|br|hr|strong|em|b|i|u|code|pre|sup|sub|h[1-6]|ul|ol|li|table|thead|tbody|tr|th|td|semantics|mrow|mi|mo|mn|msup|msub|mfrac|annotation|svg|path|line|font|center|small|big)\b[^<>]*\/?>/gi,
+    ''
+  );
 
   // Decode HTML entities
   cleaned = cleaned
@@ -72,8 +76,12 @@ export function convertProgrammingSyntaxToMath(text: string): string {
         .replace(/!=/g, ' \\neq ')
         .replace(/(?<!\\)sqrt\(([^)]+)\)/g, '\\sqrt{$1}');
     } else {
-      // In plain text: convert raw sqrt(...) to $\sqrt{...}$
-      parts[i] = part.replace(/(?<!\\)sqrt\(([^)]+)\)/g, '$\\sqrt{$1}$');
+      // In plain text: convert raw sqrt(...) to $\sqrt{...}$ and ASCII comparisons to symbols
+      parts[i] = part
+        .replace(/(?<!\\)sqrt\(([^)]+)\)/g, '$\\sqrt{$1}$')
+        .replace(/(?<![<=>])<=(?![=>])/g, '≤')
+        .replace(/(?<![<=>])>=(?![=>])/g, '≥')
+        .replace(/(?<![!=])!=(?!=)/g, '≠');
     }
   }
   return parts.join('');

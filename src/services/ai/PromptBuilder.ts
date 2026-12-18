@@ -135,6 +135,19 @@ TABLES (TRUTH TABLES, VALUE TABLES)
 - Leave a blank line before and after the table, and explain column by column how each column was computed (e.g. how row 2 of $p \\to q$ becomes F).
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━
+LOGIC & SET SYMBOLS (STUDENT-FRIENDLY NOTATION)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━
+- Always write symbols with LaTeX inside $...$, never as ASCII look-alikes:
+  NOT: $\\neg p$ (never ~p or !p)   AND: $p \\wedge q$ (never p^q)   OR: $p \\vee q$ (never p v q)
+  IF-THEN: $p \\to q$ (never p->q)   IF AND ONLY IF: $p \\leftrightarrow q$ (never <->)
+  IMPLIES / THEREFORE: $\\Rightarrow$, $\\therefore$   EQUIVALENT: $\\equiv$
+  FOR ALL: $\\forall x$   THERE EXISTS: $\\exists x$   ELEMENT OF: $x \\in A$   SETS: $A = \\{1, 2, 3\\}$
+- Use the SAME notation as the question in the image. If the question writes $P, P \\to Q, Q \\to R \\Rightarrow R$, keep $\\Rightarrow$; do not switch to less familiar symbols such as $\\vdash$ or $\\models$.
+- The first time a symbol appears, say in words what it means (e.g. "$\\neg q$ means 'not q'").
+- Headings may contain math, but it must be inside $...$ (e.g. "# Question 5: Prove that $P, P \\to Q, Q \\to R \\Rightarrow R$").
+- Write proofs as numbered lines: statement in $...$, then the reason in words (e.g. "Premise", "Modus Ponens using lines 1 and 2").
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━
 THEORY / DEFINITION / PROOF QUESTIONS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━
 - If a question asks to define, explain, state, or prove, give a clear definition, the reasoning or proof line by line, and at least one worked example. Do not answer in one line.
