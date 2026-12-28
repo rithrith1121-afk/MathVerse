@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   Sparkles, ArrowLeft, Loader2, PlaySquare, AlertCircle,
   Copy, Check, CheckCircle2, ImagePlus, Camera, X, Zap,
-  Download, Crop, RotateCcw
+  Download, Crop, RotateCcw, FileText, Trash2, Edit3
 } from "lucide-react";
 import { MathLevel, UserState } from "../types";
 import { solveMathStreaming, solveImage } from "../services/ai/AIManager";
@@ -14,6 +14,8 @@ import { supabase } from "../lib/supabase";
 import CameraCapture from "./CameraCapture";
 import ImageCropper from "./ImageCropper";
 import { downloadAnswerKeyPdf } from "../services/pdfService";
+import { processDocumentFile, ProcessedDocument } from "../services/document/documentService";
+import type { ExtractedQuestion } from "../services/document/questionExtractor";
 
 interface AISolverScreenProps {
   userState: UserState;
@@ -43,6 +45,12 @@ export default function AISolverScreen({ userState, onBack, onIncrementSolved }:
   const [showCropper, setShowCropper] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Multi-file document state (PDF, DOCX, multi-image)
+  const [documents, setDocuments] = useState<ProcessedDocument[]>([]);
+  const [docProcessing, setDocProcessing] = useState(false);
+  const [docStatus, setDocStatus] = useState("");
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
 
   // PDF download state
   const [pdfGenerating, setPdfGenerating] = useState(false);
@@ -115,17 +123,94 @@ export default function AISolverScreen({ userState, onBack, onIncrementSolved }:
 
   const handleUploadClick = () => fileInputRef.current?.click();
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const allowed = ["image/png", "image/jpeg", "image/jpg", "image/webp"];
-    if (!allowed.includes(file.type)) {
-      setError("Only PNG, JPG, JPEG, and WEBP images are supported.");
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files: File[] = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+
+    // Single image upload: preserve exact existing image + cropper flow
+    if (files.length === 1 && files[0].type.startsWith("image/")) {
+      setError("");
+      setDocuments([]);
+      applyImageFile(files[0]);
+      setImageSource("upload");
       return;
     }
+
+    // Multi-file / PDF / DOCX flow
+    clearImage();
     setError("");
-    applyImageFile(file);
-    setImageSource("upload");
+    setDocProcessing(true);
+    setDocStatus("Validating files...");
+
+    const processed: ProcessedDocument[] = [];
+    const errors: string[] = [];
+
+    for (const file of files) {
+      try {
+        const doc = await processDocumentFile(file, (status) => setDocStatus(status));
+        processed.push(doc);
+      } catch (err: unknown) {
+        errors.push(err instanceof Error ? err.message : `Failed to process ${file.name}`);
+      }
+    }
+
+    setDocProcessing(false);
+    setDocStatus("");
+    if (fileInputRef.current) fileInputRef.current.value = "";
+
+    if (errors.length > 0) {
+      setError(errors.join(" "));
+    }
+    if (processed.length > 0) {
+      setDocuments((prev) => [...prev, ...processed]);
+    }
+  };
+
+  const removeDocument = (docId: string) => {
+    setDocuments((prev) => prev.filter((d) => d.id !== docId));
+  };
+
+  const toggleQuestionSelect = (docId: string, qId: string) => {
+    setDocuments((prev) =>
+      prev.map((d) =>
+        d.id !== docId
+          ? d
+          : {
+              ...d,
+              questions: d.questions.map((q) =>
+                q.id === qId ? { ...q, selected: !q.selected } : q
+              ),
+            }
+      )
+    );
+  };
+
+  const selectAllQuestions = (docId: string, selected: boolean) => {
+    setDocuments((prev) =>
+      prev.map((d) =>
+        d.id !== docId
+          ? d
+          : {
+              ...d,
+              questions: d.questions.map((q) => ({ ...q, selected })),
+            }
+      )
+    );
+  };
+
+  const updateQuestionText = (docId: string, qId: string, newText: string) => {
+    setDocuments((prev) =>
+      prev.map((d) =>
+        d.id !== docId
+          ? d
+          : {
+              ...d,
+              questions: d.questions.map((q) =>
+                q.id === qId ? { ...q, text: newText } : q
+              ),
+            }
+      )
+    );
   };
 
   // ── Camera Capture ───────────────────────────────────────────────────────────
@@ -140,7 +225,7 @@ export default function AISolverScreen({ userState, onBack, onIncrementSolved }:
 
   const handleSolve = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!problemText.trim() && !imageFile) return;
+    if (!problemText.trim() && !imageFile && !hasSelectedDocContent) return;
 
     // Cancel any previous request
     abortRef.current?.abort();
@@ -183,6 +268,61 @@ export default function AISolverScreen({ userState, onBack, onIncrementSolved }:
             question: `[image${problemText.trim() ? ` + "${problemText.trim()}"` : ""}]`,
             answer: stripHtml(result.html),
             input_type: imageSource ?? "upload",
+          });
+        }
+      } else if (documents.length > 0) {
+        // ── Document path: selected extracted questions or scanned pages ──
+        const selectedQuestions = documents.flatMap((d) =>
+          d.questions.filter((q) => q.selected && q.text.trim())
+        );
+        const firstAttachedImage = documents.flatMap((d) => d.attachedImages)[0];
+
+        if (selectedQuestions.length === 0 && firstAttachedImage) {
+          setSolveStage("Sending scanned document page to vision AI…");
+          const result = await solveImage({
+            file: firstAttachedImage,
+            level: currentLevel.name,
+            learningMode: userState.learningMode,
+            additionalText: problemText.trim() || undefined,
+          });
+          setSolutionHTML(result.html);
+          setSolutionRaw(result.raw);
+          setSolveStage("");
+          onIncrementSolved();
+        } else {
+          const combinedPrompt = [
+            problemText.trim(),
+            ...selectedQuestions.map((q) => `${q.numberLabel}: ${q.text}`),
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+
+          setIsStreaming(true);
+          setSolveStage("Solving extracted document questions…");
+          await new Promise<void>((resolve, reject) => {
+            solveMathStreaming(
+              combinedPrompt,
+              currentLevel.name,
+              {
+                onChunk: (accumulated) => {
+                  setStreamingRaw(accumulated);
+                  setSolveStage("");
+                },
+                onComplete: (result) => {
+                  setIsStreaming(false);
+                  setSolutionHTML(result.html);
+                  setSolutionRaw(result.raw);
+                  setStreamingRaw("");
+                  onIncrementSolved();
+                  resolve();
+                },
+                onError: (err) => {
+                  setIsStreaming(false);
+                  reject(err);
+                },
+              },
+              userState.learningMode
+            );
           });
         }
       } else {
@@ -270,7 +410,10 @@ export default function AISolverScreen({ userState, onBack, onIncrementSolved }:
     return () => { abortRef.current?.abort(); };
   }, []);
 
-  const canSubmit = !solving && !isStreaming && (!!problemText.trim() || !!imageFile);
+  const hasSelectedDocContent = documents.some(
+    (d) => d.questions.some((q) => q.selected && q.text.trim()) || d.attachedImages.length > 0
+  );
+  const canSubmit = !solving && !isStreaming && !docProcessing && (!!problemText.trim() || !!imageFile || hasSelectedDocContent);
 
   // ── Render ───────────────────────────────────────────────────────────────────
 
@@ -300,7 +443,8 @@ export default function AISolverScreen({ userState, onBack, onIncrementSolved }:
       <input
         ref={fileInputRef}
         type="file"
-        accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+        multiple
+        accept=".png,.jpg,.jpeg,.webp,.pdf,.docx,.doc,image/png,image/jpeg,image/webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword"
         className="hidden"
         onChange={handleFileSelect}
       />
@@ -462,6 +606,124 @@ export default function AISolverScreen({ userState, onBack, onIncrementSolved }:
                       </button>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {/* Document Processing Indicator */}
+              {docProcessing && (
+                <div className="rounded-xl bg-slate-950 border border-cyan-500/30 p-3 flex items-center gap-2.5 text-xs font-mono text-cyan-300">
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span className="truncate">{docStatus || "Processing document..."}</span>
+                </div>
+              )}
+
+              {/* Document Preview & Question Verification */}
+              {documents.length > 0 && (
+                <div className="space-y-3">
+                  {documents.map((doc) => (
+                    <div
+                      key={doc.id}
+                      className="rounded-xl bg-slate-950 border border-slate-800 overflow-hidden"
+                    >
+                      <div className="flex items-center justify-between px-3 py-2 bg-slate-900/80 border-b border-slate-800 gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <FileText className="w-4 h-4 text-cyan-400 shrink-0" />
+                          <span className="text-xs font-mono text-slate-200 truncate">
+                            {doc.fileName}
+                          </span>
+                          <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20 shrink-0">
+                            {doc.category} · {doc.pageCount}p · {(doc.fileSizeBytes / 1024).toFixed(0)}KB
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeDocument(doc.id)}
+                          title="Remove file"
+                          className="text-slate-400 hover:text-red-400 p-1 rounded transition-colors cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {doc.warnings.length > 0 && (
+                        <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/20 text-[11px] text-amber-300">
+                          {doc.warnings.join(" ")}
+                        </div>
+                      )}
+
+                      {doc.questions.length > 0 && (
+                        <div className="p-3 space-y-2 max-h-64 overflow-y-auto">
+                          <div className="flex items-center justify-between text-[10px] font-mono uppercase text-slate-400">
+                            <span>Detected Questions ({doc.questions.length})</span>
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => selectAllQuestions(doc.id, true)}
+                                className="text-cyan-400 hover:underline cursor-pointer"
+                              >
+                                Select All
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => selectAllQuestions(doc.id, false)}
+                                className="text-slate-400 hover:underline cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            </div>
+                          </div>
+
+                          {doc.questions.map((q) => (
+                            <div
+                              key={q.id}
+                              className={`rounded-lg border p-2 text-xs transition-colors ${
+                                q.selected
+                                  ? "border-cyan-500/40 bg-cyan-950/15"
+                                  : "border-slate-800 bg-slate-900/40"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <label className="flex items-center gap-2 cursor-pointer font-mono text-[11px] text-cyan-300">
+                                  <input
+                                    type="checkbox"
+                                    checked={q.selected}
+                                    onChange={() => toggleQuestionSelect(doc.id, q.id)}
+                                    className="accent-cyan-400"
+                                  />
+                                  <span>{q.numberLabel}</span>
+                                  {q.sourcePage && (
+                                    <span className="text-slate-500">· p.{q.sourcePage}</span>
+                                  )}
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingQuestionId(editingQuestionId === q.id ? null : q.id)
+                                  }
+                                  className="text-[10px] font-mono text-slate-400 hover:text-cyan-300 flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  {editingQuestionId === q.id ? "Done" : "Edit"}
+                                </button>
+                              </div>
+                              {editingQuestionId === q.id ? (
+                                <textarea
+                                  value={q.text}
+                                  onChange={(e) => updateQuestionText(doc.id, q.id, e.target.value)}
+                                  rows={3}
+                                  className="w-full p-2 rounded bg-slate-950 border border-slate-700 text-xs text-slate-200 font-sans outline-none focus:border-cyan-500"
+                                />
+                              ) : (
+                                <p className="text-slate-300 whitespace-pre-wrap break-words line-clamp-3">
+                                  {q.text}
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
 
