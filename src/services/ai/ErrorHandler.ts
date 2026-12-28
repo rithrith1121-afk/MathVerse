@@ -53,6 +53,12 @@ const ERROR_MAP: Record<number, Omit<MathVerseError, 'developerMessage'>> = {
     retryable: false,
     shouldFallback: true,
   },
+  413: {
+    code: 'CONTEXT_TOO_LONG',
+    userMessage: 'The selected content is too large for a single AI request. Please select fewer questions at a time.',
+    retryable: false,
+    shouldFallback: true,
+  },
   500: {
     code: 'SERVER_BUSY',
     userMessage: 'The AI server is temporarily busy. Retrying automatically.',

@@ -290,40 +290,58 @@ export default function AISolverScreen({ userState, onBack, onIncrementSolved }:
           setSolveStage("");
           onIncrementSolved();
         } else {
-          const combinedPrompt = [
-            problemText.trim(),
-            ...selectedQuestions.map((q) => `${q.numberLabel}: ${q.text}`),
-          ]
-            .filter(Boolean)
-            .join("\n\n");
+          // Batch selected questions into safe chunks (< 8,000 chars) to avoid HTTP 413 Payload Too Large
+          const MAX_CHUNK_CHARS = 8000;
+          const chunks: string[] = [];
+          let currentChunk = problemText.trim() ? `${problemText.trim()}\n\n` : "";
+
+          for (const q of selectedQuestions) {
+            const entry = `${q.numberLabel}: ${q.text}`.slice(0, MAX_CHUNK_CHARS);
+            if (currentChunk.length + entry.length + 2 > MAX_CHUNK_CHARS && currentChunk.trim()) {
+              chunks.push(currentChunk.trim());
+              currentChunk = entry;
+            } else {
+              currentChunk += (currentChunk ? "\n\n" : "") + entry;
+            }
+          }
+          if (currentChunk.trim()) chunks.push(currentChunk.trim());
 
           setIsStreaming(true);
-          setSolveStage("Solving extracted document questions…");
-          await new Promise<void>((resolve, reject) => {
-            solveMathStreaming(
-              combinedPrompt,
-              currentLevel.name,
-              {
-                onChunk: (accumulated) => {
-                  setStreamingRaw(accumulated);
-                  setSolveStage("");
-                },
-                onComplete: (result) => {
-                  setIsStreaming(false);
-                  setSolutionHTML(result.html);
-                  setSolutionRaw(result.raw);
-                  setStreamingRaw("");
-                  onIncrementSolved();
-                  resolve();
-                },
-                onError: (err) => {
-                  setIsStreaming(false);
-                  reject(err);
-                },
-              },
-              userState.learningMode
+          let combinedHtml = "";
+          let combinedRaw = "";
+
+          for (let i = 0; i < chunks.length; i++) {
+            setSolveStage(
+              chunks.length > 1
+                ? `Solving batch ${i + 1} of ${chunks.length}…`
+                : "Solving extracted document questions…"
             );
-          });
+
+            const batchResult = await new Promise<{ html: string; raw: string }>((resolve, reject) => {
+              solveMathStreaming(
+                chunks[i],
+                currentLevel.name,
+                {
+                  onChunk: (accumulated) => {
+                    setStreamingRaw(combinedRaw ? `${combinedRaw}\n\n---\n\n${accumulated}` : accumulated);
+                    setSolveStage("");
+                  },
+                  onComplete: (result) => resolve(result),
+                  onError: (err) => reject(err),
+                },
+                userState.learningMode
+              );
+            });
+
+            combinedHtml += (combinedHtml ? "<hr class='my-6 border-slate-800' />" : "") + batchResult.html;
+            combinedRaw += (combinedRaw ? "\n\n---\n\n" : "") + batchResult.raw;
+          }
+
+          setSolutionHTML(combinedHtml);
+          setSolutionRaw(combinedRaw);
+          setIsStreaming(false);
+          setSolveStage("");
+          onIncrementSolved();
         }
       } else {
         // ── Text path: streaming ─────────────────────────────────────────
