@@ -76,12 +76,33 @@ export function convertProgrammingSyntaxToMath(text: string): string {
         .replace(/!=/g, ' \\neq ')
         .replace(/(?<!\\)sqrt\(([^)]+)\)/g, '\\sqrt{$1}');
     } else {
-      // In plain text: convert raw sqrt(...) to $\sqrt{...}$ and ASCII comparisons to symbols
+      // In plain text: strip stray unmatched $, convert raw sqrt(...), and render bare LaTeX symbols
       parts[i] = part
+        .replace(/(\\[a-zA-Z]+)\$/g, '$1')
+        .replace(/\$(?=[0-9a-zA-Z\\])/g, '')
         .replace(/(?<!\\)sqrt\(([^)]+)\)/g, '$\\sqrt{$1}$')
         .replace(/(?<![<=>])<=(?![=>])/g, '≤')
         .replace(/(?<![<=>])>=(?![=>])/g, '≥')
-        .replace(/(?<![!=])!=(?!=)/g, '≠');
+        .replace(/(?<![!=])!=(?!=)/g, '≠')
+        .replace(/\\lambda\b/g, 'λ')
+        .replace(/\\alpha\b/g, 'α')
+        .replace(/\\beta\b/g, 'β')
+        .replace(/\\gamma\b/g, 'γ')
+        .replace(/\\theta\b/g, 'θ')
+        .replace(/\\pi\b/g, 'π')
+        .replace(/\\sigma\b/g, 'σ')
+        .replace(/\\mu\b/g, 'μ')
+        .replace(/\\omega\b/g, 'ω')
+        .replace(/\\Delta\b/g, 'Δ')
+        .replace(/\\Sigma\b/g, 'Σ')
+        .replace(/\\infty\b/g, '∞')
+        .replace(/\\pm\b/g, '±')
+        .replace(/\\times\b/g, '×')
+        .replace(/\\cdot\b/g, '·')
+        .replace(/\\approx\b/g, '≈')
+        .replace(/\\equiv\b/g, '≡')
+        .replace(/\\(?:to|rightarrow)\b/g, '→')
+        .replace(/\\Rightarrow\b/g, '⇒');
     }
   }
   return parts.join('');
